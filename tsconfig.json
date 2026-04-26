@@ -1,0 +1,7 @@
+{
+  "files": [],
+  "references": [
+    { "path": "./packages/prism-sdk" },
+    { "path": "./apps/prism-server" }
+  ]
+}

@@ -1,0 +1,109 @@
+name: CI
+
+on:
+  push:
+    branches: [main, develop]
+  pull_request:
+    branches: [main, develop]
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  unit:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: ./.github/actions/setup-node-pnpm
+
+      - run: pnpm typecheck
+      - run: pnpm test
+
+  # 可选：Secrets GIT_SMOKE_URLS（多行 URL）或 GIT_SMOKE_BASE_URL（单 URL），未配置则跳过；见 docs/self-hosted-git.md
+  git-smoke:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Git 只读 smoke（可选）
+        env:
+          GIT_SMOKE_BASE_URL: ${{ secrets.GIT_SMOKE_BASE_URL }}
+          GIT_SMOKE_URLS: ${{ secrets.GIT_SMOKE_URLS }}
+        run: |
+          set -e
+          urls_file="$(mktemp)"
+          if [ -n "${GIT_SMOKE_URLS:-}" ]; then
+            printf '%s\n' "$GIT_SMOKE_URLS" >"$urls_file"
+          elif [ -n "${GIT_SMOKE_BASE_URL:-}" ]; then
+            printf '%s\n' "$GIT_SMOKE_BASE_URL" >"$urls_file"
+          fi
+          if [ ! -s "$urls_file" ]; then
+            echo "GIT_SMOKE_URLS / GIT_SMOKE_BASE_URL 均未配置，跳过"
+            rm -f "$urls_file"
+            exit 0
+          fi
+          ok=0
+          while IFS= read -r line || [ -n "$line" ]; do
+            u="$(echo "$line" | tr -d '\r' | xargs)"
+            [ -z "$u" ] && continue
+            echo "probe: $u"
+            curl -sfI --max-time 15 "$u" | head -n 1
+            ok=1
+          done <"$urls_file"
+          rm -f "$urls_file"
+          if [ "$ok" -eq 0 ]; then
+            echo "无有效 URL 行"
+            exit 1
+          fi
+
+  prism-e2e:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_USER: postgres
+          POSTGRES_DB: postgres
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+
+    env:
+      CI: true
+      PRISM_PORT: '3031'
+      PRISM_DATABASE_URL: postgresql://postgres:postgres@localhost:5432/prism_ci
+      PRISM_ADMIN_TOKEN: e2e-admin-token
+      PRISM_SEED_PROJECT_KEY: e2e_project
+      PRISM_SEED_INGEST_TOKEN: e2e-ingest-token
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: ./.github/actions/setup-node-pnpm
+
+      - name: 安装 psql 客户端
+        run: sudo apt-get update && sudo apt-get install -y postgresql-client
+
+      - name: 幂等创建 prism_ci 库
+        run: |
+          set -euo pipefail
+          ADMIN_URL="postgresql://postgres:postgres@localhost:5432/postgres"
+          psql "$ADMIN_URL" -v ON_ERROR_STOP=1 -c "SELECT 1" >/dev/null
+          EXISTS=$(psql "$ADMIN_URL" -tAc "SELECT 1 FROM pg_database WHERE datname = 'prism_ci'")
+          if [ "$EXISTS" = "1" ]; then
+            echo "prism_ci already exists"
+          else
+            psql "$ADMIN_URL" -v ON_ERROR_STOP=1 -c "CREATE DATABASE prism_ci;"
+          fi
+
+      - run: pnpm exec playwright install chromium --with-deps
+      - run: pnpm test:e2e

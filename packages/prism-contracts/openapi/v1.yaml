@@ -1,0 +1,554 @@
+openapi: 3.0.3
+info:
+  title: Prism Observability Ingest API
+  description: |
+    Prism 观测接收服务 API。客户端 `timestamp` 仅供参考；服务端写入 `receivedAt` 并用于统计。
+    单条事件 JSON 序列化后建议不超过 64KB；整批请求体建议不超过 2MB。
+  version: 1.0.0
+
+servers:
+  - url: https://prism.example.com
+    description: 生产
+  - url: http://localhost:3030
+    description: 本地开发
+
+tags:
+  - name: ingest
+  - name: sourcemaps
+  - name: admin
+
+paths:
+  /v1/ingest/batch:
+    post:
+      tags: [ingest]
+      summary: 批量上报事件
+      description: |
+        鉴权：`Authorization: Bearer <ingestToken>`。服务端按 `(projectKey, eventId)` 去重。
+        成功返回 202，body 含接受/拒绝条数。
+      operationId: ingestBatch
+      security:
+        - bearerIngest: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/IngestBatchRequest'
+      responses:
+        '202':
+          description: 已接受（部分条目可能因校验失败被拒绝）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/IngestBatchResponse'
+        '400':
+          description: 请求体非法
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '401':
+          description: 鉴权失败
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '413':
+          description: 请求体过大
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '429':
+          description: 限流
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RateLimitResponse'
+
+  /v1/sourcemaps:
+    post:
+      tags: [sourcemaps]
+      summary: 上传 source map（构建产物）
+      description: |
+        MVP：`multipart/form-data`，字段 `release`、`file`（.map 或 zip）。
+        鉴权与 ingest 相同或单独 build token（由部署约定）。
+      operationId: uploadSourcemap
+      security:
+        - bearerIngest: []
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              required: [release, file]
+              properties:
+                release:
+                  type: string
+                file:
+                  type: string
+                  format: binary
+      responses:
+        '201':
+          description: 已保存
+        '401':
+          description: 鉴权失败
+
+  /v1/admin/events:
+    get:
+      tags: [admin]
+      summary: 查询事件列表（管理台）
+      description: MVP 使用 `X-Admin-Token` 与部署环境约定密钥。
+      operationId: listEvents
+      security:
+        - adminToken: []
+      parameters:
+        - in: query
+          name: projectKey
+          schema: { type: string }
+        - in: query
+          name: platform
+          schema: { type: string }
+        - in: query
+          name: release
+          schema: { type: string }
+        - in: query
+          name: route
+          schema: { type: string }
+        - in: query
+          name: type
+          schema: { type: string }
+        - in: query
+          name: page
+          schema: { type: integer, minimum: 1, default: 1 }
+        - in: query
+          name: pageSize
+          schema: { type: integer, minimum: 1, maximum: 100, default: 20 }
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/EventListResponse'
+
+  /v1/admin/events/{id}:
+    get:
+      tags: [admin]
+      summary: 事件详情
+      operationId: getEvent
+      security:
+        - adminToken: []
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema: { type: string }
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/EventDetailResponse'
+        '404':
+          description: 未找到
+
+  /v1/admin/issues:
+    get:
+      tags: [admin]
+      summary: 查询 Issues 列表
+      operationId: listIssues
+      security:
+        - adminToken: []
+      parameters:
+        - in: query
+          name: projectKey
+          schema: { type: string }
+        - in: query
+          name: status
+          schema: { type: string }
+        - in: query
+          name: q
+          schema: { type: string }
+        - in: query
+          name: page
+          schema: { type: integer, minimum: 1, default: 1 }
+        - in: query
+          name: pageSize
+          schema: { type: integer, minimum: 1, maximum: 100, default: 20 }
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/IssueListResponse'
+
+  /v1/admin/issues/{id}:
+    get:
+      tags: [admin]
+      summary: Issue 详情
+      operationId: getIssue
+      security:
+        - adminToken: []
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema: { type: string }
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/IssueDetailResponse'
+        '404':
+          description: 未找到
+
+  /v1/admin/releases:
+    get:
+      tags: [admin]
+      summary: Release 健康度（错误会话率）
+      operationId: listReleases
+      security:
+        - adminToken: []
+      parameters:
+        - in: query
+          name: projectKey
+          required: true
+          schema: { type: string }
+        - in: query
+          name: days
+          schema: { type: integer, minimum: 1, maximum: 90, default: 14 }
+        - in: query
+          name: release
+          schema: { type: string }
+        - in: query
+          name: env
+          schema: { type: string }
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ReleaseDailyResponse'
+
+  /v1/admin/sessions:
+    get:
+      tags: [admin]
+      summary: Sessions 列表（聚合）
+      operationId: listSessions
+      security:
+        - adminToken: []
+      parameters:
+        - in: query
+          name: projectKey
+          required: true
+          schema: { type: string }
+        - in: query
+          name: days
+          schema: { type: integer, minimum: 1, maximum: 90, default: 7 }
+        - in: query
+          name: release
+          schema: { type: string }
+        - in: query
+          name: env
+          schema: { type: string }
+        - in: query
+          name: page
+          schema: { type: integer, minimum: 1, default: 1 }
+        - in: query
+          name: pageSize
+          schema: { type: integer, minimum: 1, maximum: 100, default: 20 }
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SessionListResponse'
+
+  /v1/admin/performance/summary:
+    get:
+      tags: [admin]
+      summary: 性能看板汇总（Top routes/issues/resources）
+      operationId: performanceSummary
+      security:
+        - adminToken: []
+      parameters:
+        - in: query
+          name: projectKey
+          required: true
+          schema: { type: string }
+        - in: query
+          name: days
+          schema: { type: integer, minimum: 1, maximum: 90, default: 7 }
+        - in: query
+          name: release
+          schema: { type: string }
+        - in: query
+          name: route
+          schema: { type: string }
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PerformanceSummaryResponse'
+
+components:
+  securitySchemes:
+    bearerIngest:
+      type: http
+      scheme: bearer
+      bearerFormat: ingestToken
+    adminToken:
+      type: apiKey
+      in: header
+      name: X-Admin-Token
+
+  schemas:
+    ErrorResponse:
+      type: object
+      required: [message]
+      properties:
+        code: { type: string }
+        message: { type: string }
+
+    RateLimitResponse:
+      type: object
+      required: [message, retryAfterMs]
+      properties:
+        code: { type: string }
+        message: { type: string }
+        retryAfterMs: { type: integer, minimum: 0 }
+
+    IngestBatchRequest:
+      type: object
+      required: [projectKey, events]
+      properties:
+        projectKey:
+          type: string
+          minLength: 1
+          maxLength: 128
+        events:
+          type: array
+          minItems: 1
+          maxItems: 100
+          items:
+            $ref: '#/components/schemas/PrismEvent'
+
+    PrismEvent:
+      type: object
+      required: [eventId, type, timestamp, platform, sdkVersion, sessionId, payload]
+      properties:
+        eventId: { type: string, minLength: 8, maxLength: 64 }
+        type:
+          type: string
+          enum:
+            - error
+            - resource_error
+            - http_error
+            - http_slow
+            - web_vital
+            - timing
+            - healthcheck
+            - session_start
+            - session_end
+            - custom
+        timestamp: { type: string, format: date-time }
+        platform: { type: string }
+        sdkVersion: { type: string }
+        release: { type: string }
+        env: { type: string }
+        userId: { type: string }
+        sessionId: { type: string }
+        route: { type: string }
+        device: { type: object, additionalProperties: true }
+        network: { type: string }
+        sampleRate: { type: number, minimum: 0, maximum: 1 }
+        breadcrumbs:
+          type: array
+          maxItems: 50
+          items:
+            type: object
+            required: [t, category, message]
+            properties:
+              t: { type: string, format: date-time }
+              category: { type: string }
+              message: { type: string }
+              data: { type: object, additionalProperties: true }
+        payload: { type: object, additionalProperties: true }
+
+    IngestBatchResponse:
+      type: object
+      required: [accepted, rejected]
+      properties:
+        accepted: { type: integer, minimum: 0 }
+        rejected: { type: integer, minimum: 0 }
+        errors:
+          type: array
+          items:
+            type: object
+            properties:
+              index: { type: integer }
+              reason: { type: string }
+
+    EventListItem:
+      type: object
+      properties:
+        id: { type: string }
+        eventId: { type: string }
+        receivedAt: { type: string, format: date-time }
+        type: { type: string }
+        platform: { type: string }
+        release: { type: string, nullable: true }
+        route: { type: string, nullable: true }
+        message: { type: string, nullable: true }
+
+    EventListResponse:
+      type: object
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/EventListItem'
+        total: { type: integer }
+        page: { type: integer }
+        pageSize: { type: integer }
+
+    EventDetailResponse:
+      type: object
+      properties:
+        id: { type: string }
+        eventId: { type: string }
+        receivedAt: { type: string, format: date-time }
+        projectKey: { type: string }
+        event:
+          $ref: '#/components/schemas/PrismEvent'
+
+    IssueListItem:
+      type: object
+      properties:
+        id: { type: string }
+        projectKey: { type: string }
+        fingerprint: { type: string }
+        title: { type: string }
+        status: { type: string }
+        firstSeenAt: { type: string, format: date-time }
+        lastSeenAt: { type: string, format: date-time }
+        totalCount: { type: integer }
+        lastEventId: { type: string, nullable: true }
+
+    IssueListResponse:
+      type: object
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/IssueListItem'
+        total: { type: integer }
+        page: { type: integer }
+        pageSize: { type: integer }
+
+    IssueDetailResponse:
+      type: object
+      properties:
+        id: { type: string }
+        projectKey: { type: string }
+        fingerprint: { type: string }
+        title: { type: string }
+        status: { type: string }
+        firstSeenAt: { type: string, format: date-time }
+        lastSeenAt: { type: string, format: date-time }
+        totalCount: { type: integer }
+        lastEventId: { type: string, nullable: true }
+        sampleEvent:
+          nullable: true
+          type: object
+          properties:
+            id: { type: string }
+            receivedAt: { type: string, format: date-time }
+            release: { type: string, nullable: true }
+            route: { type: string, nullable: true }
+            platform: { type: string }
+            message: { type: string, nullable: true }
+            event:
+              type: object
+              additionalProperties: true
+
+    ReleaseDailyResponse:
+      type: object
+      required: [from, to, series]
+      properties:
+        from: { type: string, format: date-time }
+        to: { type: string, format: date-time }
+        series:
+          type: array
+          items:
+            type: object
+            properties:
+              day: { type: string }
+              release: { type: string }
+              env: { type: string }
+              totalSessions: { type: integer, minimum: 0 }
+              errorSessions: { type: integer, minimum: 0 }
+              errorSessionRate: { type: number, minimum: 0, maximum: 1 }
+
+    SessionListResponse:
+      type: object
+      required: [items, total, page, pageSize]
+      properties:
+        items:
+          type: array
+          items:
+            type: object
+            properties:
+              id: { type: string }
+              projectKey: { type: string }
+              sessionId: { type: string }
+              firstSeenAt: { type: string, format: date-time }
+              lastSeenAt: { type: string, format: date-time }
+              release: { type: string, nullable: true }
+              env: { type: string, nullable: true }
+        total: { type: integer, minimum: 0 }
+        page: { type: integer, minimum: 1 }
+        pageSize: { type: integer, minimum: 1 }
+
+    PerformanceSummaryResponse:
+      type: object
+      required: [from, to, topRoutes, topIssues, topResources]
+      properties:
+        from: { type: string, format: date-time }
+        to: { type: string, format: date-time }
+        topRoutes:
+          type: array
+          items:
+            type: object
+            properties:
+              route: { type: string }
+              p75Lcp: { type: number, nullable: true }
+              p75Inp: { type: number, nullable: true }
+              p75Fcp: { type: number, nullable: true }
+        topIssues:
+          type: array
+          items:
+            type: object
+            properties:
+              fingerprint: { type: string }
+              title: { type: string }
+              lastSeenAt: { type: string, format: date-time }
+              totalCount: { type: integer }
+        topResources:
+          type: array
+          items:
+            type: object
+            properties:
+              url: { type: string }
+              count: { type: integer }
+              p75DurationMs: { type: integer }

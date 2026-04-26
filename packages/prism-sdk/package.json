@@ -1,0 +1,46 @@
+{
+  "name": "@prism/sdk",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "main": "./dist/core/index.js",
+  "types": "./dist/core/index.d.ts",
+  "exports": {
+    "./core": {
+      "import": "./dist/core/index.js",
+      "types": "./dist/core/index.d.ts"
+    },
+    "./web": {
+      "import": "./dist/web/index.js",
+      "types": "./dist/web/index.d.ts"
+    },
+    "./uni": {
+      "import": "./dist/uni/index.js",
+      "types": "./dist/uni/index.d.ts"
+    }
+  },
+  "scripts": {
+    "build": "tsc",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run",
+    "lint": "eslint src"
+  },
+  "dependencies": {
+    "web-vitals": "^4.2.4"
+  },
+  "peerDependencies": {
+    "vue": "^3.4.0",
+    "axios": "^1.7.0"
+  },
+  "peerDependenciesMeta": {
+    "vue": { "optional": true },
+    "axios": { "optional": true }
+  },
+  "devDependencies": {
+    "@types/node": "^22.0.0",
+    "axios": "^1.7.3",
+    "typescript": "^5.5.0",
+    "vitest": "^2.1.9",
+    "vue": "^3.4.38"
+  }
+}

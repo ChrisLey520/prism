@@ -1,0 +1,178 @@
+generator client {
+  provider = "prisma-client-js"
+  output   = "../src/generated/prism-prisma"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("PRISM_DATABASE_URL")
+}
+
+model PrismProject {
+  id          String   @id @default(cuid())
+  projectKey  String   @unique
+  ingestToken String   @unique
+  createdAt   DateTime @default(now())
+
+  events     PrismEvent[]
+  issues     PrismIssue[]
+  sessions   PrismSession[]
+  releaseDaily PrismReleaseDaily[]
+  webVitalDaily PrismWebVitalDaily[]
+  buckets    PrismHourlyBucket[]
+  sourceMaps PrismSourceMapArtifact[]
+  alertRules AlertRule[]
+}
+
+model PrismIssue {
+  id          String   @id @default(cuid())
+  projectId   String
+  project     PrismProject @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  fingerprint String
+  title       String
+  status      String   @default("open")
+  firstSeenAt DateTime @default(now())
+  lastSeenAt  DateTime @default(now())
+  totalCount  Int      @default(0)
+  lastEventId String?
+
+  @@unique([projectId, fingerprint])
+  @@index([projectId, lastSeenAt])
+  @@index([projectId, status, lastSeenAt])
+  @@index([projectId, totalCount])
+}
+
+model PrismEvent {
+  id         String   @id @default(cuid())
+  projectId  String
+  project    PrismProject @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  eventId    String
+  receivedAt DateTime @default(now())
+  clientTs   String?
+  type       String
+  platform   String
+  release    String?
+  env        String?
+  userId     String?
+  sessionId  String
+  route      String?
+  message    String?
+  payload    String
+  raw        String
+
+  @@unique([projectId, eventId])
+  @@index([projectId, receivedAt])
+  @@index([projectId, type, receivedAt])
+  @@index([projectId, release, receivedAt])
+  @@index([projectId, platform, receivedAt])
+  @@index([projectId, sessionId, receivedAt])
+}
+
+model PrismSession {
+  id          String   @id @default(cuid())
+  projectId   String
+  project     PrismProject @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  sessionId   String
+  firstSeenAt DateTime @default(now())
+  lastSeenAt  DateTime @default(now())
+  release     String?
+  env         String?
+
+  @@unique([projectId, sessionId])
+  @@index([projectId, lastSeenAt])
+  @@index([projectId, release, lastSeenAt])
+  @@index([projectId, env, lastSeenAt])
+}
+
+model PrismReleaseDaily {
+  id               String   @id @default(cuid())
+  projectId        String
+  project          PrismProject @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  day              DateTime
+  release          String   @default("")
+  env              String   @default("")
+  totalSessions    Int      @default(0)
+  errorSessions    Int      @default(0)
+  errorSessionRate Float    @default(0)
+
+  @@unique([projectId, day, release, env])
+  @@index([projectId, day])
+  @@index([projectId, release, day])
+  @@index([projectId, env, day])
+}
+
+model PrismWebVitalDaily {
+  id        String   @id @default(cuid())
+  projectId String
+  project   PrismProject @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  day       DateTime
+  release   String   @default("")
+  route     String   @default("")
+  name      String
+  count     Int      @default(0)
+  avg       Float    @default(0)
+  p50       Float    @default(0)
+  p75       Float    @default(0)
+  p95       Float    @default(0)
+
+  @@unique([projectId, day, release, route, name])
+  @@index([projectId, day])
+  @@index([projectId, name, day])
+}
+
+/// 按小时预聚合，供管理台趋势图（UTC 整点 bucket）
+model PrismHourlyBucket {
+  id          String   @id @default(cuid())
+  projectId   String
+  project     PrismProject @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  bucketStart DateTime
+  type    String
+  release String @default("")
+  count   Int    @default(0)
+
+  @@unique([projectId, bucketStart, type, release])
+  @@index([projectId, bucketStart])
+}
+
+model PrismSourceMapArtifact {
+  id           String   @id @default(cuid())
+  projectId    String
+  project      PrismProject @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  release      String
+  fileName     String
+  relativePath String
+  createdAt    DateTime @default(now())
+
+  @@unique([projectId, release, fileName])
+  @@index([projectId, release])
+}
+
+model AlertRule {
+  id               String    @id @default(cuid())
+  projectId        String
+  project          PrismProject @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  name             String
+  kind             String   @default("event_count")
+  eventType        String
+  fingerprint      String?
+  release          String?
+  env              String?
+  windowMinutes    Int
+  threshold        Int
+  thresholdRate    Float?
+  windowDays       Int      @default(1)
+  silenceMinutes   Int
+  enabled          Boolean   @default(true)
+  lastTriggeredAt  DateTime?
+  silenceUntil     DateTime?
+  createdAt        DateTime  @default(now())
+  targets          AlertTarget[]
+}
+
+model AlertTarget {
+  id         String    @id @default(cuid())
+  ruleId     String
+  rule       AlertRule @relation(fields: [ruleId], references: [id], onDelete: Cascade)
+  channel    String
+  webhookUrl String
+}

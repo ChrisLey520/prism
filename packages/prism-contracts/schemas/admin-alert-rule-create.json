@@ -1,0 +1,31 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "prism://schemas/admin-alert-rule-create.json",
+  "title": "AdminAlertRuleCreate",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["projectKey", "name", "kind", "channels"],
+  "properties": {
+    "projectKey": { "type": "string", "minLength": 1, "maxLength": 128 },
+    "name": { "type": "string", "minLength": 1, "maxLength": 64 },
+    "kind": {
+      "type": "string",
+      "enum": ["event_count", "issue_spike", "error_session_rate"]
+    },
+    "windowMinutes": { "type": "integer", "minimum": 1, "maximum": 1440, "default": 10 },
+    "threshold": { "type": "number", "minimum": 0 },
+    "silenceMinutes": { "type": "integer", "minimum": 0, "maximum": 10080, "default": 60 },
+    "channels": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 10,
+      "items": { "type": "string", "minLength": 1, "maxLength": 256 }
+    },
+    "fingerprint": { "type": "string" },
+    "release": { "type": "string" },
+    "env": { "type": "string" },
+    "thresholdRate": { "type": "number", "minimum": 0, "maximum": 1 },
+    "windowDays": { "type": "integer", "minimum": 1, "maximum": 90 }
+  }
+}
+

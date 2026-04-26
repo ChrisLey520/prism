@@ -1,0 +1,10 @@
+{
+  "name": "@prism/contracts",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Prism 观测平台 Ingest / Sourcemap API 契约（OpenAPI + JSON Schema）",
+  "files": ["openapi", "schemas", "README.md"],
+  "scripts": {
+    "lint": "node -e \"console.log('contracts: no lint')\""
+  }
+}
